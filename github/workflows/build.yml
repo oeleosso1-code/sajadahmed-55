@@ -1,0 +1,63 @@
+name: Build RoyalEmpireRONAN v18 from ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack uploaded source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE=$(find . -maxdepth 2 -type f -name 'RoyalEmpireRONAN*.zip' | head -n 1)
+          test -n "$ZIP_FILE"
+          mkdir -p /tmp/ronan-unpack
+          unzip -q "$ZIP_FILE" -d /tmp/ronan-unpack
+          if [ -f /tmp/ronan-unpack/plugin-source/pom.xml ]; then
+            cp -r /tmp/ronan-unpack/plugin-source ./plugin-source-build
+          elif [ -f /tmp/ronan-unpack/pom.xml ]; then
+            cp -r /tmp/ronan-unpack ./plugin-source-build
+          else
+            FOUND_POM=$(find /tmp/ronan-unpack -name pom.xml | head -n 1)
+            test -n "$FOUND_POM"
+            cp -r "$(dirname "$FOUND_POM")" ./plugin-source-build
+          fi
+          test -f plugin-source-build/pom.xml
+
+      - name: Set up Temurin JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: plugin-source-build/pom.xml
+
+      - name: Compile and Shade Plugin JAR
+        run: |
+          mvn -B -ntp -f plugin-source-build/pom.xml clean package
+          rm -f plugin-source-build/target/original-*.jar
+
+      - name: Verify Single Shaded JAR Contents
+        run: |
+          JAR="plugin-source-build/target/RoyalEmpireRONAN-18.0-Paper26.3-AIArchitect.jar"
+          test -f "$JAR"
+          JAR_COUNT=$(find plugin-source-build/target -maxdepth 1 -type f -name '*.jar' | wc -l)
+          test "$JAR_COUNT" -eq 1
+          jar tf "$JAR" | grep -qx 'plugin.yml'
+          jar tf "$JAR" | grep -qx 'config.yml'
+          jar tf "$JAR" | grep -qx 'com/royalempire/ronan/core/RoyalEmpirePlugin.class'
+          jar tf "$JAR" | grep -q '^com/royalempire/ronan/libs/gson/'
+
+      - name: Upload RoyalEmpireRONAN v18 JAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RoyalEmpireRONAN-18.0-Paper26.3-AIArchitect
+          path: plugin-source-build/target/RoyalEmpireRONAN-18.0-Paper26.3-AIArchitect.jar
+          if-no-files-found: error
